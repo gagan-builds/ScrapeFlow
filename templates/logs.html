@@ -1,0 +1,147 @@
+{% extends "base.html" %}
+{% block title %}Execution Logs{% endblock %}
+{% block page_heading %}Execution Logs &amp; Error Diagnostics{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+  <div>
+    <h2 class="h4 fw-bold mb-1">Execution History</h2>
+    <p class="text-muted small mb-0">Audit every scraping run, duration, retry count, record delta, and error diagnostics.</p>
+  </div>
+  <button type="button" class="btn btn-outline-secondary btn-sm" onclick="loadLogs()">Refresh Logs</button>
+</div>
+
+<div class="sf-card p-3 mb-3">
+  <div class="row g-2">
+    <div class="col-md-5">
+      <input type="text" id="logSearch" class="form-control form-control-sm" placeholder="Search task name or error message...">
+    </div>
+    <div class="col-md-4">
+      <select id="logTaskFilter" class="form-select form-select-sm">
+        <option value="">All Tasks</option>
+      </select>
+    </div>
+    <div class="col-md-3">
+      <select id="logStatusFilter" class="form-select form-select-sm">
+        <option value="">All Statuses</option>
+        <option value="success">Success</option>
+        <option value="failed">Failed</option>
+        <option value="running">Running</option>
+      </select>
+    </div>
+  </div>
+</div>
+
+<div class="sf-card">
+  <div class="table-responsive">
+    <table class="table table-hover sf-table mb-0">
+      <thead>
+        <tr>
+          <th>Run ID</th>
+          <th>Task Name</th>
+          <th>Execution Time (IST)</th>
+          <th>Duration</th>
+          <th>Records</th>
+          <th>Retries</th>
+          <th>Status</th>
+          <th>Error Message</th>
+        </tr>
+      </thead>
+      <tbody id="logsTableBody">
+        <tr><td colspan="8" class="text-center py-4 text-muted">Loading execution logs...</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="p-3 border-top d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <span class="small text-muted" id="logsPaginationInfo">Showing 0 logs</span>
+    <nav>
+      <ul class="pagination pagination-sm mb-0" id="logsPagination"></ul>
+    </nav>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+  let logPage = 1;
+  let logTasksLoaded = false;
+
+  function renderLogPagination(total, page, pages) {
+    document.getElementById('logsPaginationInfo').textContent = `Total ${total} execution(s) • Page ${page} of ${pages}`;
+    const ul = document.getElementById('logsPagination');
+    let html = `<li class="page-item ${page <= 1 ? 'disabled' : ''}"><a class="page-link" href="#" onclick="goLogPage(${page - 1});return false;">Prev</a></li>`;
+    for (let p = 1; p <= pages; p++) {
+      html += `<li class="page-item ${p === page ? 'active' : ''}"><a class="page-link" href="#" onclick="goLogPage(${p});return false;">${p}</a></li>`;
+    }
+    html += `<li class="page-item ${page >= pages ? 'disabled' : ''}"><a class="page-link" href="#" onclick="goLogPage(${page + 1});return false;">Next</a></li>`;
+    ul.innerHTML = html;
+  }
+
+  function goLogPage(p) {
+    if (p < 1) return;
+    logPage = p;
+    loadLogs();
+  }
+
+  async function loadLogs() {
+    const params = new URLSearchParams({
+      page: logPage,
+      per_page: 15,
+      search: document.getElementById('logSearch').value.trim(),
+      task_id: document.getElementById('logTaskFilter').value,
+      status: document.getElementById('logStatusFilter').value,
+    });
+
+    try {
+      const data = await ScrapeFlow.apiFetch(`/api/logs?${params.toString()}`);
+      if (!logTasksLoaded) {
+        const select = document.getElementById('logTaskFilter');
+        select.innerHTML = '<option value="">All Tasks</option>' +
+          data.tasks.map(t => `<option value="${t.id}">${ScrapeFlow.escapeHtml(t.name)}</option>`).join('');
+        logTasksLoaded = true;
+      }
+
+      const tbody = document.getElementById('logsTableBody');
+      if (!data.items.length) {
+        tbody.innerHTML = '<tr><td colspan="8" class="sf-empty-state">No execution logs found yet.</td></tr>';
+        renderLogPagination(0, 1, 1);
+        return;
+      }
+
+      tbody.innerHTML = data.items.map(l => `
+        <tr>
+          <td class="sf-mono text-muted">#${l.id}</td>
+          <td>
+            <div class="fw-semibold">${ScrapeFlow.escapeHtml(l.task_name)}</div>
+            <span class="badge text-bg-light border small">${ScrapeFlow.escapeHtml(l.trigger_type)}</span>
+          </td>
+          <td class="small text-muted">${ScrapeFlow.escapeHtml(l.started_at_display)}</td>
+          <td>${l.duration_seconds}s</td>
+          <td>
+            <span class="fw-semibold">${l.records_extracted}</span>
+            ${l.new_records_count ? `<span class="badge bg-success-subtle text-success ms-1">+${l.new_records_count} new</span>` : ''}
+            ${l.changed_records_count ? `<span class="badge bg-warning-subtle text-warning ms-1">${l.changed_records_count} updated</span>` : ''}
+          </td>
+          <td>${l.retry_count}</td>
+          <td>${ScrapeFlow.renderStatusBadge(l.status)}</td>
+          <td class="small ${l.error_message ? 'text-danger' : 'text-muted'}" style="max-width: 280px;">
+            ${l.error_message ? ScrapeFlow.escapeHtml(l.error_message) : '-'}
+          </td>
+        </tr>
+      `).join('');
+
+      renderLogPagination(data.total, data.page, data.pages);
+    } catch (err) {
+      ScrapeFlow.showToast(err.message, 'error');
+    }
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    ['logSearch', 'logTaskFilter', 'logStatusFilter'].forEach(id => {
+      document.getElementById(id).addEventListener('input', () => { logPage = 1; loadLogs(); });
+    });
+    loadLogs();
+    setInterval(loadLogs, 10000);
+  });
+</script>
+{% endblock %}

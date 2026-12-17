@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ScholarShelf Bookstore — ScrapeFlow Demo</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <style>
+    body { font-family: 'Inter', system-ui, sans-serif; background: #F8FAFC; color: #0F172A; }
+    .book-card { background: #fff; border: 1px solid #E2E8F0; border-radius: 10px; }
+    .book-cover { width: 100%; height: 180px; object-fit: contain; background: #F8FAFC; padding: 10px; }
+  </style>
+</head>
+<body>
+  <nav class="navbar navbar-light bg-white border-bottom px-4 py-3">
+    <div class="container d-flex justify-content-between align-items-center">
+      <span class="navbar-brand fw-bold text-primary mb-0">ScholarShelf Bookstore (Static HTML Demo)</span>
+      <div class="d-flex gap-2">
+        <a href="/demo/" class="btn btn-outline-secondary btn-sm">Demo Hub</a>
+        <a href="/" class="btn btn-primary btn-sm">ScrapeFlow Dashboard</a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="container py-4">
+    <h3 class="fw-bold mb-1">Academic &amp; Engineering Catalog</h3>
+    <p class="text-muted small mb-4">Static catalog with title, author, price, rating, description, and cover image.</p>
+
+    <div class="row g-4">
+      {% for book in books %}
+      <div class="col-sm-6 col-lg-3">
+        <div class="book-card h-100 d-flex flex-column overflow-hidden">
+          <img src="{{ book.cover }}" alt="{{ book.title }}" class="book-cover">
+          <div class="p-3 d-flex flex-column flex-grow-1">
+            <h6 class="book-title fw-semibold mb-1">{{ book.title }}</h6>
+            <div class="book-author text-muted small mb-2">By {{ book.author }}</div>
+            <div class="book-price fw-bold text-primary mb-2">{{ book.price }}</div>
+            <p class="book-description text-muted small flex-grow-1 mb-2">{{ book.description }}</p>
+            <div class="book-rating small fw-medium text-secondary">Rating: {{ book.rating }}</div>
+          </div>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </main>
+</body>
+</html>

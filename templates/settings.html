@@ -1,0 +1,143 @@
+{% extends "base.html" %}
+{% block title %}Settings{% endblock %}
+{% block page_heading %}Scraper &amp; System Settings{% endblock %}
+
+{% block content %}
+<div class="mb-4">
+  <h2 class="h4 fw-bold mb-1">System &amp; Scraper Settings</h2>
+  <p class="text-muted small mb-0">Configure timeouts, retries, rate limits, ethical compliance flags, and appearance.</p>
+</div>
+
+<div class="row g-4">
+  <div class="col-lg-7">
+    <form id="settingsForm" class="sf-card p-4">
+      <h6 class="fw-semibold mb-3">Scraping Engine Parameters</h6>
+      <div class="row g-3">
+        <div class="col-md-4">
+          <label for="setTimeout" class="form-label fw-medium">Request Timeout (sec)</label>
+          <input type="number" class="form-control" id="setTimeout" min="3" max="120" value="15">
+        </div>
+        <div class="col-md-4">
+          <label for="setRetries" class="form-label fw-medium">Max Retries</label>
+          <input type="number" class="form-control" id="setRetries" min="0" max="5" value="2">
+        </div>
+        <div class="col-md-4">
+          <label for="setRateLimit" class="form-label fw-medium">Rate Limit Delay (sec)</label>
+          <input type="number" class="form-control" id="setRateLimit" min="0" max="30" step="0.5" value="1.0">
+        </div>
+
+        <div class="col-md-6 mt-3">
+          <div class="form-check form-switch">
+            <input class="form-check-input" type="checkbox" id="setRobots" checked>
+            <label class="form-check-label fw-medium" for="setRobots">Respect robots.txt Policy</label>
+          </div>
+          <div class="form-text">Checks target domain's <code>/robots.txt</code> before fetching.</div>
+        </div>
+
+        <div class="col-md-6 mt-3">
+          <div class="form-check form-switch">
+            <input class="form-check-input" type="checkbox" id="setHeadless" checked>
+            <label class="form-check-label fw-medium" for="setHeadless">Run Chrome in Headless Mode</label>
+          </div>
+          <div class="form-text">Disable only when visually debugging Selenium locally.</div>
+        </div>
+
+        <div class="col-md-6 mt-3">
+          <label for="setTheme" class="form-label fw-medium">Interface Theme</label>
+          <select id="setTheme" class="form-select">
+            <option value="light">Light Mode</option>
+            <option value="dark">Dark Mode</option>
+          </select>
+        </div>
+      </div>
+
+      <hr class="my-4">
+      <button type="submit" class="btn btn-primary">Save Settings</button>
+    </form>
+  </div>
+
+  <div class="col-lg-5">
+    <div class="sf-card p-4">
+      <h6 class="fw-semibold mb-3">Runtime Environment &amp; Safety Policies</h6>
+      <ul class="list-group list-group-flush small">
+        <li class="list-group-item d-flex justify-content-between px-0 bg-transparent">
+          <span class="text-muted">Python Version</span>
+          <span class="fw-semibold" id="sysPython">-</span>
+        </li>
+        <li class="list-group-item d-flex justify-content-between px-0 bg-transparent">
+          <span class="text-muted">Redis / Celery Broker</span>
+          <span id="sysRedis">-</span>
+        </li>
+        <li class="list-group-item d-flex justify-content-between px-0 bg-transparent">
+          <span class="text-muted">Scheduler Timezone</span>
+          <span class="fw-semibold" id="sysTimezone">Asia/Kolkata (IST)</span>
+        </li>
+        <li class="list-group-item d-flex justify-content-between px-0 bg-transparent">
+          <span class="text-muted">SSRF &amp; Private IP Guard</span>
+          <span class="sf-badge sf-badge-success">Enabled</span>
+        </li>
+        <li class="list-group-item d-flex justify-content-between px-0 bg-transparent">
+          <span class="text-muted">Auth / CAPTCHA Bypass</span>
+          <span class="sf-badge sf-badge-danger">Strictly Blocked</span>
+        </li>
+      </ul>
+
+      <div class="mt-3 p-3 rounded border" style="background: var(--sf-bg-subtle);">
+        <div class="fw-semibold small mb-1">Local Demonstration Portal</div>
+        <p class="small text-muted mb-2">Use built-in local targets during evaluation without relying on external websites.</p>
+        <a href="/demo/" target="_blank" class="btn btn-sm btn-outline-primary">Open Local Demo Hub</a>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+  async function loadSettings() {
+    try {
+      const data = await ScrapeFlow.apiFetch('/api/settings');
+      const s = data.settings;
+      document.getElementById('setTimeout').value = s.request_timeout;
+      document.getElementById('setRetries').value = s.max_retries;
+      document.getElementById('setRateLimit').value = s.rate_limit_delay;
+      document.getElementById('setRobots').checked = !!s.respect_robots_txt;
+      document.getElementById('setHeadless').checked = !!s.headless_chrome;
+      document.getElementById('setTheme').value = s.theme || 'light';
+
+      document.getElementById('sysPython').textContent = data.system.python_version;
+      document.getElementById('sysTimezone').textContent = data.system.timezone;
+      document.getElementById('sysRedis').innerHTML = data.system.redis_connected
+        ? '<span class="sf-badge sf-badge-success">Connected</span>'
+        : '<span class="sf-badge sf-badge-warning">Offline (Thread Fallback)</span>';
+    } catch (err) {
+      ScrapeFlow.showToast(err.message, 'error');
+    }
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    loadSettings();
+    document.getElementById('settingsForm').addEventListener('submit', async e => {
+      e.preventDefault();
+      const theme = document.getElementById('setTheme').value;
+      try {
+        await ScrapeFlow.apiFetch('/api/settings', {
+          method: 'PUT',
+          body: JSON.stringify({
+            request_timeout: parseInt(document.getElementById('setTimeout').value, 10),
+            max_retries: parseInt(document.getElementById('setRetries').value, 10),
+            rate_limit_delay: parseFloat(document.getElementById('setRateLimit').value),
+            respect_robots_txt: document.getElementById('setRobots').checked,
+            headless_chrome: document.getElementById('setHeadless').checked,
+            theme,
+          }),
+        });
+        ScrapeFlow.applyTheme(theme);
+        ScrapeFlow.showToast('Settings saved successfully.', 'success');
+      } catch (err) {
+        ScrapeFlow.showToast(err.message, 'error');
+      }
+    });
+  });
+</script>
+{% endblock %}

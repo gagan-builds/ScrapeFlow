@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200" viewBox="0 0 320 200">
+  <rect width="320" height="200" rx="12" fill="#F1F5F9"/>
+  <path d="M100 115 C100 65, 220 65, 220 115" stroke="#1E3A8A" stroke-width="14" fill="none" stroke-linecap="round"/>
+  <rect x="82" y="102" width="32" height="52" rx="12" fill="#2563EB"/>
+  <rect x="206" y="102" width="32" height="52" rx="12" fill="#2563EB"/>
+  <text x="160" y="176" font-family="Arial, sans-serif" font-size="12" font-weight="bold" fill="#334155" text-anchor="middle">AUDIO</text>
+</svg>

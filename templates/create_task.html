@@ -1,0 +1,396 @@
+{% extends "base.html" %}
+{% block title %}{% if edit_task_id %}Edit Scraper{% else %}Create Scraper{% endif %}{% endblock %}
+{% block page_heading %}{% if edit_task_id %}Edit Scraping Task{% else %}Create Scraping Task{% endif %}{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+  <div>
+    <h2 class="h4 fw-bold mb-1">{% if edit_task_id %}Edit Scraping Task #{{ edit_task_id }}{% else %}Configure New Web Scraper{% endif %}</h2>
+    <p class="text-muted small mb-0">Define target URL, scraping method, CSS selectors, and schedule. Preview data before saving.</p>
+  </div>
+  <div class="d-flex gap-2 flex-wrap">
+    <button type="button" class="btn btn-outline-secondary btn-sm" onclick="loadDemoPreset('products')">Preset: Demo Products</button>
+    <button type="button" class="btn btn-outline-secondary btn-sm" onclick="loadDemoPreset('news')">Preset: Demo News</button>
+    <button type="button" class="btn btn-outline-secondary btn-sm" onclick="loadDemoPreset('books')">Preset: Demo Books</button>
+  </div>
+</div>
+
+<div class="row g-4">
+  <div class="col-lg-7">
+    <form id="taskForm" class="sf-card p-4">
+      <div class="row g-3">
+        <div class="col-md-6">
+          <label for="taskName" class="form-label fw-medium">Task Name <span class="text-danger">*</span></label>
+          <input type="text" class="form-control" id="taskName" placeholder="e.g., TechMart Price Monitor" required>
+        </div>
+        <div class="col-md-6">
+          <label for="scrapingMethod" class="form-label fw-medium">Scraping Method</label>
+          <select class="form-select" id="scrapingMethod">
+            <option value="static">Static (Requests + BeautifulSoup)</option>
+            <option value="dynamic">Dynamic (Selenium Headless Chrome)</option>
+          </select>
+        </div>
+
+        <div class="col-12">
+          <label for="websiteUrl" class="form-label fw-medium">Website URL <span class="text-danger">*</span></label>
+          <input type="url" class="form-control" id="websiteUrl" placeholder="https://example.com/products or http://127.0.0.1:5000/demo/products" required>
+          <div class="form-text">Only public HTTP/HTTPS pages or local <code>/demo/</code> URLs are permitted. Private IPs &amp; login/CAPTCHA pages are blocked.</div>
+        </div>
+
+        <div class="col-md-6">
+          <label for="itemSelector" class="form-label fw-medium">Item Container Selector <span class="text-muted small">(Optional)</span></label>
+          <input type="text" class="form-control sf-mono" id="itemSelector" placeholder="e.g., .product-card">
+          <div class="form-text">Repeating card/row selector for multi-item pages.</div>
+        </div>
+        <div class="col-md-6" id="waitSelectorGroup">
+          <label for="waitSelector" class="form-label fw-medium">Explicit Wait Selector <span class="text-muted small">(Dynamic)</span></label>
+          <input type="text" class="form-control sf-mono" id="waitSelector" placeholder="e.g., .product-card">
+          <div class="form-text">Element Selenium waits for before parsing DOM.</div>
+        </div>
+
+        <!-- Extraction Fields -->
+        <div class="col-12 mt-4">
+          <div class="d-flex justify-content-between align-items-center mb-2">
+            <div>
+              <label class="form-label fw-semibold mb-0">Extraction Fields <span class="text-danger">*</span></label>
+              <div class="form-text mt-0">Add custom field names and CSS selectors.</div>
+            </div>
+            <button type="button" id="addFieldBtn" class="btn btn-outline-primary btn-sm d-inline-flex align-items-center gap-1">
+              <i data-lucide="plus" style="width:14px;height:14px;"></i> Add Field
+            </button>
+          </div>
+
+          <div class="d-flex flex-wrap gap-1 mb-3">
+            <span class="small text-muted me-1">Quick add:</span>
+            <button type="button" class="btn btn-light border btn-sm py-0 px-2" onclick="quickAddField('Product name', '', 'text')">Product name</button>
+            <button type="button" class="btn btn-light border btn-sm py-0 px-2" onclick="quickAddField('Price', '', 'text')">Price</button>
+            <button type="button" class="btn btn-light border btn-sm py-0 px-2" onclick="quickAddField('Description', '', 'text')">Description</button>
+            <button type="button" class="btn btn-light border btn-sm py-0 px-2" onclick="quickAddField('Rating', '', 'text')">Rating</button>
+            <button type="button" class="btn btn-light border btn-sm py-0 px-2" onclick="quickAddField('Image URL', 'img', 'src')">Image URL</button>
+            <button type="button" class="btn btn-light border btn-sm py-0 px-2" onclick="quickAddField('Article title', '', 'text')">Article title</button>
+            <button type="button" class="btn btn-light border btn-sm py-0 px-2" onclick="quickAddField('Date', '', 'text')">Date</button>
+          </div>
+
+          <div id="fieldsContainer" class="d-flex flex-column gap-2"></div>
+        </div>
+
+        <!-- Schedule Frequency -->
+        <div class="col-md-7 mt-3">
+          <label for="scheduleFrequency" class="form-label fw-medium">Schedule Frequency</label>
+          <select class="form-select" id="scheduleFrequency">
+            <option value="manual">Manual Only (No Schedule)</option>
+            <option value="every_15_mins">Every 15 Minutes</option>
+            <option value="every_30_mins">Every 30 Minutes</option>
+            <option value="hourly">Every Hour</option>
+            <option value="every_6_hours">Every 6 Hours</option>
+            <option value="daily">Daily</option>
+            <option value="weekly">Weekly</option>
+            <option value="custom">Custom Interval (Minutes)</option>
+          </select>
+        </div>
+        <div class="col-md-5 mt-3 d-none" id="customIntervalGroup">
+          <label for="customIntervalMinutes" class="form-label fw-medium">Interval (Minutes)</label>
+          <input type="number" class="form-control" id="customIntervalMinutes" min="1" max="43200" value="45">
+        </div>
+      </div>
+
+      <hr class="my-4">
+
+      <div class="d-flex flex-wrap gap-2">
+        <button type="button" id="testScraperBtn" class="btn btn-outline-primary d-inline-flex align-items-center gap-2">
+          <i data-lucide="flask-conical" style="width:16px;height:16px;"></i>
+          <span>Test Scraper</span>
+        </button>
+        <button type="submit" id="saveTaskBtn" class="btn btn-primary d-inline-flex align-items-center gap-2">
+          <i data-lucide="save" style="width:16px;height:16px;"></i>
+          <span>{% if edit_task_id %}Update Task{% else %}Save Task{% endif %}</span>
+        </button>
+        <button type="button" id="runNowBtn" class="btn btn-success d-inline-flex align-items-center gap-2">
+          <i data-lucide="play" style="width:16px;height:16px;"></i>
+          <span>Save &amp; Run Now</span>
+        </button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Live Preview Panel -->
+  <div class="col-lg-5">
+    <div class="sf-card p-4 h-100 d-flex flex-column">
+      <div class="d-flex justify-content-between align-items-center mb-3">
+        <h6 class="fw-semibold mb-0">Live Extraction Preview</h6>
+        <span id="previewCountBadge" class="sf-badge sf-badge-neutral">Not tested</span>
+      </div>
+
+      <div id="previewLoader" class="text-center py-5 d-none">
+        <div class="spinner-border text-primary" role="status"></div>
+        <p class="small text-muted mt-2 mb-0">Running scraper and validating CSS selectors...</p>
+      </div>
+
+      <div id="previewError" class="alert alert-danger d-none small"></div>
+
+      <div id="previewEmpty" class="sf-empty-state my-auto">
+        <i data-lucide="eye" class="mb-2" style="width:28px;height:28px;"></i>
+        <p class="mb-1 fw-medium">Preview before saving</p>
+        <p class="small mb-0">Click <strong>Test Scraper</strong> to verify extracted records from the target URL.</p>
+      </div>
+
+      <div id="previewTableWrap" class="table-responsive d-none" style="max-height: 460px;">
+        <table class="table table-sm table-hover sf-table mb-0" id="previewTable">
+          <thead></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+  const EDIT_TASK_ID = {{ edit_task_id|tojson }};
+
+  function createFieldRow(fieldName = '', cssSelector = '', attribute = 'text') {
+    const container = document.getElementById('fieldsContainer');
+    const row = document.createElement('div');
+    row.className = 'row g-2 align-items-center field-row';
+    row.innerHTML = `
+      <div class="col-sm-4">
+        <input type="text" class="form-control form-control-sm field-name" placeholder="Field Name (e.g. Price)" value="${ScrapeFlow.escapeHtml(fieldName)}" required>
+      </div>
+      <div class="col-sm-4">
+        <input type="text" class="form-control form-control-sm sf-mono field-selector" placeholder="CSS Selector (e.g. .price)" value="${ScrapeFlow.escapeHtml(cssSelector)}" required>
+      </div>
+      <div class="col-sm-3">
+        <select class="form-select form-select-sm field-attribute">
+          <option value="text" ${attribute === 'text' ? 'selected' : ''}>Text</option>
+          <option value="src" ${attribute === 'src' ? 'selected' : ''}>Image src</option>
+          <option value="href" ${attribute === 'href' ? 'selected' : ''}>Link href</option>
+        </select>
+      </div>
+      <div class="col-sm-1 text-end">
+        <button type="button" class="btn btn-sm btn-outline-danger remove-field-btn" title="Remove field">&times;</button>
+      </div>
+    `;
+    row.querySelector('.remove-field-btn').addEventListener('click', () => {
+      if (container.querySelectorAll('.field-row').length > 1) {
+        row.remove();
+      } else {
+        ScrapeFlow.showToast('At least one extraction field is required.', 'warning');
+      }
+    });
+    container.appendChild(row);
+  }
+
+  function quickAddField(name, selector, attr) {
+    createFieldRow(name, selector, attr);
+  }
+
+  function collectFormPayload() {
+    const fields = [];
+    document.querySelectorAll('#fieldsContainer .field-row').forEach(row => {
+      const fname = row.querySelector('.field-name').value.trim();
+      const fsel = row.querySelector('.field-selector').value.trim();
+      const fattr = row.querySelector('.field-attribute').value;
+      if (fname || fsel) {
+        fields.push({ field_name: fname, css_selector: fsel, attribute: fattr });
+      }
+    });
+
+    return {
+      name: document.getElementById('taskName').value.trim(),
+      url: document.getElementById('websiteUrl').value.trim(),
+      method: document.getElementById('scrapingMethod').value,
+      item_selector: document.getElementById('itemSelector').value.trim(),
+      wait_selector: document.getElementById('waitSelector').value.trim(),
+      frequency: document.getElementById('scheduleFrequency').value,
+      interval_minutes: parseInt(document.getElementById('customIntervalMinutes').value || '60', 10),
+      fields,
+    };
+  }
+
+  function toggleMethodUI() {
+    const isDynamic = document.getElementById('scrapingMethod').value === 'dynamic';
+    document.getElementById('waitSelectorGroup').classList.toggle('opacity-50', !isDynamic);
+  }
+
+  function toggleCustomInterval() {
+    const freq = document.getElementById('scheduleFrequency').value;
+    document.getElementById('customIntervalGroup').classList.toggle('d-none', freq !== 'custom');
+  }
+
+  function renderPreview(records) {
+    const empty = document.getElementById('previewEmpty');
+    const wrap = document.getElementById('previewTableWrap');
+    const badge = document.getElementById('previewCountBadge');
+    const thead = document.querySelector('#previewTable thead');
+    const tbody = document.querySelector('#previewTable tbody');
+
+    if (!records || !records.length) {
+      wrap.classList.add('d-none');
+      empty.classList.remove('d-none');
+      empty.innerHTML = '<p class="fw-medium mb-1">0 records matched</p><p class="small mb-0">Check your CSS selectors or try switching between Static and Dynamic mode.</p>';
+      badge.className = 'sf-badge sf-badge-warning';
+      badge.textContent = '0 records';
+      return;
+    }
+
+    const keys = Object.keys(records[0]);
+    thead.innerHTML = `<tr>${keys.map(k => `<th>${ScrapeFlow.escapeHtml(k)}</th>`).join('')}</tr>`;
+    tbody.innerHTML = records.map(rec => `
+      <tr>
+        ${keys.map(k => `<td class="small">${ScrapeFlow.escapeHtml(rec[k] || '-')}</td>`).join('')}
+      </tr>
+    `).join('');
+
+    empty.classList.add('d-none');
+    wrap.classList.remove('d-none');
+    badge.className = 'sf-badge sf-badge-success';
+    badge.textContent = `${records.length} record(s)`;
+  }
+
+  async function runTestScraper() {
+    const payload = collectFormPayload();
+    const loader = document.getElementById('previewLoader');
+    const errorEl = document.getElementById('previewError');
+    const empty = document.getElementById('previewEmpty');
+    const wrap = document.getElementById('previewTableWrap');
+
+    errorEl.classList.add('d-none');
+    empty.classList.add('d-none');
+    wrap.classList.add('d-none');
+    loader.classList.remove('d-none');
+
+    try {
+      const data = await ScrapeFlow.apiFetch('/api/scraper/test', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      loader.classList.add('d-none');
+      renderPreview(data.records);
+      ScrapeFlow.showToast(`Preview extracted ${data.count} record(s).`, 'success');
+    } catch (err) {
+      loader.classList.add('d-none');
+      errorEl.textContent = err.message;
+      errorEl.classList.remove('d-none');
+      document.getElementById('previewCountBadge').className = 'sf-badge sf-badge-danger';
+      document.getElementById('previewCountBadge').textContent = 'Error';
+    }
+  }
+
+  async function saveTask(runNow = false) {
+    const payload = collectFormPayload();
+    payload.run_now = runNow;
+
+    try {
+      if (EDIT_TASK_ID) {
+        await ScrapeFlow.apiFetch(`/api/tasks/${EDIT_TASK_ID}`, {
+          method: 'PUT',
+          body: JSON.stringify(payload),
+        });
+        if (runNow) {
+          await ScrapeFlow.apiFetch(`/api/tasks/${EDIT_TASK_ID}/run`, { method: 'POST', body: JSON.stringify({}) });
+          ScrapeFlow.showToast('Task updated and execution started.', 'success');
+        } else {
+          ScrapeFlow.showToast('Task updated successfully.', 'success');
+        }
+      } else {
+        await ScrapeFlow.apiFetch('/api/tasks', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        ScrapeFlow.showToast(runNow ? 'Task saved and execution started!' : 'Task saved successfully!', 'success');
+      }
+      setTimeout(() => { window.location.href = '/tasks'; }, 600);
+    } catch (err) {
+      ScrapeFlow.showToast(err.message, 'error');
+    }
+  }
+
+  function loadDemoPreset(kind) {
+    const origin = window.location.origin;
+    const container = document.getElementById('fieldsContainer');
+    container.innerHTML = '';
+
+    if (kind === 'products') {
+      document.getElementById('taskName').value = 'TechMart Product Monitor';
+      document.getElementById('websiteUrl').value = `${origin}/demo/products`;
+      document.getElementById('scrapingMethod').value = 'dynamic';
+      document.getElementById('itemSelector').value = '.product-card';
+      document.getElementById('waitSelector').value = '.product-card';
+      createFieldRow('Product name', '.product-title', 'text');
+      createFieldRow('Price', '.product-price', 'text');
+      createFieldRow('Description', '.product-description', 'text');
+      createFieldRow('Rating', '.product-rating', 'text');
+      createFieldRow('Image URL', 'img.product-image', 'src');
+    } else if (kind === 'news') {
+      document.getElementById('taskName').value = 'DailyTech Wire Headlines';
+      document.getElementById('websiteUrl').value = `${origin}/demo/news`;
+      document.getElementById('scrapingMethod').value = 'static';
+      document.getElementById('itemSelector').value = '.news-card';
+      document.getElementById('waitSelector').value = '';
+      createFieldRow('Article title', '.article-title', 'text');
+      createFieldRow('Date', '.article-date', 'text');
+      createFieldRow('Description', '.article-summary', 'text');
+      createFieldRow('Article URL', 'a.article-link', 'href');
+    } else {
+      document.getElementById('taskName').value = 'ScholarShelf Books';
+      document.getElementById('websiteUrl').value = `${origin}/demo/books`;
+      document.getElementById('scrapingMethod').value = 'static';
+      document.getElementById('itemSelector').value = '.book-card';
+      document.getElementById('waitSelector').value = '';
+      createFieldRow('Book title', '.book-title', 'text');
+      createFieldRow('Price', '.book-price', 'text');
+      createFieldRow('Rating', '.book-rating', 'text');
+      createFieldRow('Image URL', 'img.book-cover', 'src');
+    }
+    toggleMethodUI();
+    ScrapeFlow.showToast('Demo preset loaded. Click "Test Scraper" to preview.', 'info');
+  }
+
+  async function loadExistingTask() {
+    if (!EDIT_TASK_ID) {
+      createFieldRow('Product name', '', 'text');
+      createFieldRow('Price', '', 'text');
+      return;
+    }
+    try {
+      const task = await ScrapeFlow.apiFetch(`/api/tasks/${EDIT_TASK_ID}`);
+      document.getElementById('taskName').value = task.name;
+      document.getElementById('websiteUrl').value = task.url;
+      document.getElementById('scrapingMethod').value = task.method;
+      document.getElementById('itemSelector').value = task.item_selector || '';
+      document.getElementById('waitSelector').value = task.wait_selector || '';
+
+      const container = document.getElementById('fieldsContainer');
+      container.innerHTML = '';
+      (task.fields || []).forEach(f => createFieldRow(f.field_name, f.css_selector, f.attribute));
+
+      if (task.schedule) {
+        document.getElementById('scheduleFrequency').value = task.schedule.frequency;
+        document.getElementById('customIntervalMinutes').value = task.schedule.interval_minutes;
+      } else {
+        document.getElementById('scheduleFrequency').value = 'manual';
+      }
+      toggleMethodUI();
+      toggleCustomInterval();
+    } catch (err) {
+      ScrapeFlow.showToast(err.message, 'error');
+    }
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    document.getElementById('addFieldBtn').addEventListener('click', () => createFieldRow());
+    document.getElementById('scrapingMethod').addEventListener('change', toggleMethodUI);
+    document.getElementById('scheduleFrequency').addEventListener('change', toggleCustomInterval);
+    document.getElementById('testScraperBtn').addEventListener('click', runTestScraper);
+    document.getElementById('runNowBtn').addEventListener('click', () => saveTask(true));
+    document.getElementById('taskForm').addEventListener('submit', e => {
+      e.preventDefault();
+      saveTask(false);
+    });
+    loadExistingTask();
+    toggleMethodUI();
+    toggleCustomInterval();
+  });
+</script>
+{% endblock %}

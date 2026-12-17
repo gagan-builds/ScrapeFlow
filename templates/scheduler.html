@@ -1,0 +1,246 @@
+{% extends "base.html" %}
+{% block title %}Scheduler{% endblock %}
+{% block page_heading %}Automated Scheduler (Celery Beat){% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+  <div>
+    <h2 class="h4 fw-bold mb-1">Automated Task Scheduler</h2>
+    <p class="text-muted small mb-0">Manage Celery Beat schedules with overlap locking. All execution times displayed in IST.</p>
+  </div>
+  <span id="schedulerBrokerAlert" class="sf-badge sf-badge-neutral">Checking Redis...</span>
+</div>
+
+<!-- Start Schedule for Unscheduled Task -->
+<div class="sf-card p-3 mb-4">
+  <h6 class="fw-semibold mb-3">Attach &amp; Start Schedule for a Task</h6>
+  <div class="row g-2 align-items-end">
+    <div class="col-md-4">
+      <label class="form-label small fw-medium mb-1">Select Task</label>
+      <select id="unscheduledTaskSelect" class="form-select form-select-sm"></select>
+    </div>
+    <div class="col-md-3">
+      <label class="form-label small fw-medium mb-1">Frequency</label>
+      <select id="newSchedFreq" class="form-select form-select-sm">
+        <option value="every_15_mins">Every 15 Minutes</option>
+        <option value="every_30_mins">Every 30 Minutes</option>
+        <option value="hourly" selected>Every Hour</option>
+        <option value="every_6_hours">Every 6 Hours</option>
+        <option value="daily">Daily</option>
+        <option value="weekly">Weekly</option>
+        <option value="custom">Custom Interval</option>
+      </select>
+    </div>
+    <div class="col-md-2 d-none" id="newCustomMinsWrap">
+      <label class="form-label small fw-medium mb-1">Minutes</label>
+      <input type="number" id="newCustomMins" class="form-control form-control-sm" min="1" value="10">
+    </div>
+    <div class="col-md-3">
+      <button type="button" id="startNewScheduleBtn" class="btn btn-primary btn-sm">Start Schedule</button>
+    </div>
+  </div>
+</div>
+
+<!-- Schedules Table -->
+<div class="sf-card">
+  <div class="table-responsive">
+    <table class="table table-hover sf-table mb-0">
+      <thead>
+        <tr>
+          <th>Task Name</th>
+          <th>Frequency</th>
+          <th>Last Execution (IST)</th>
+          <th>Next Execution (IST)</th>
+          <th>Schedule State</th>
+          <th class="text-end">Controls</th>
+        </tr>
+      </thead>
+      <tbody id="schedulesTableBody">
+        <tr><td colspan="6" class="text-center py-4 text-muted">Loading schedules...</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Edit Schedule Modal -->
+<div class="modal fade" id="editScheduleModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title fw-semibold">Edit Schedule</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="editSchedTaskId">
+        <div class="mb-3">
+          <label class="form-label fw-medium">Frequency</label>
+          <select id="editSchedFreq" class="form-select">
+            <option value="every_15_mins">Every 15 Minutes</option>
+            <option value="every_30_mins">Every 30 Minutes</option>
+            <option value="hourly">Every Hour</option>
+            <option value="every_6_hours">Every 6 Hours</option>
+            <option value="daily">Daily</option>
+            <option value="weekly">Weekly</option>
+            <option value="custom">Custom Interval (Minutes)</option>
+          </select>
+        </div>
+        <div class="mb-3 d-none" id="editCustomWrap">
+          <label class="form-label fw-medium">Custom Interval (Minutes)</label>
+          <input type="number" id="editCustomMins" class="form-control" min="1" max="43200" value="30">
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+        <button type="button" class="btn btn-primary btn-sm" id="saveEditSchedBtn">Save Changes</button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+  async function loadSchedules() {
+    try {
+      const data = await ScrapeFlow.apiFetch('/api/schedules');
+      const alertBadge = document.getElementById('schedulerBrokerAlert');
+      if (data.redis_connected) {
+        alertBadge.className = 'sf-badge sf-badge-success';
+        alertBadge.textContent = 'Celery Broker Connected';
+      } else {
+        alertBadge.className = 'sf-badge sf-badge-warning';
+        alertBadge.textContent = 'Start Redis & Celery Beat for background runs';
+      }
+
+      const select = document.getElementById('unscheduledTaskSelect');
+      if (!data.unscheduled_tasks.length) {
+        select.innerHTML = '<option value="">All tasks already have schedules</option>';
+        document.getElementById('startNewScheduleBtn').disabled = true;
+      } else {
+        document.getElementById('startNewScheduleBtn').disabled = false;
+        select.innerHTML = data.unscheduled_tasks.map(t => `<option value="${t.id}">${ScrapeFlow.escapeHtml(t.name)}</option>`).join('');
+      }
+
+      const tbody = document.getElementById('schedulesTableBody');
+      if (!data.schedules.length) {
+        tbody.innerHTML = '<tr><td colspan="6" class="sf-empty-state">No active schedules configured. Attach a schedule above.</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = data.schedules.map(s => {
+        const stateBadge = s.is_paused
+          ? ScrapeFlow.renderStatusBadge('paused')
+          : (s.is_active ? ScrapeFlow.renderStatusBadge('active') : ScrapeFlow.renderStatusBadge('idle'));
+
+        return `
+          <tr>
+            <td>
+              <div class="fw-semibold">${ScrapeFlow.escapeHtml(s.task_name)}</div>
+              <div class="small text-muted sf-url-truncate">${ScrapeFlow.escapeHtml(s.task_url)}</div>
+            </td>
+            <td class="fw-medium">${ScrapeFlow.escapeHtml(s.frequency_label)}</td>
+            <td class="small text-muted">${ScrapeFlow.escapeHtml(s.last_run_display)}</td>
+            <td class="small text-muted">${ScrapeFlow.escapeHtml(s.next_run_display)}</td>
+            <td>${stateBadge}</td>
+            <td class="text-end text-nowrap">
+              ${s.is_paused || !s.is_active
+                ? `<button class="btn btn-sm btn-success" onclick="scheduleAction(${s.task_id}, 'resume')">Resume</button>`
+                : `<button class="btn btn-sm btn-warning" onclick="scheduleAction(${s.task_id}, 'pause')">Pause</button>`}
+              <button class="btn btn-sm btn-outline-primary" onclick="openEditModal(${s.task_id}, '${s.frequency}', ${s.interval_minutes})">Edit</button>
+              <button class="btn btn-sm btn-outline-danger" onclick="deleteSchedule(${s.task_id}, '${ScrapeFlow.escapeHtml(s.task_name).replace(/'/g, "\\'")}')">Delete</button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    } catch (err) {
+      ScrapeFlow.showToast(err.message, 'error');
+    }
+  }
+
+  async function scheduleAction(taskId, action) {
+    try {
+      const res = await ScrapeFlow.apiFetch(`/api/schedules/${taskId}/${action}`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      ScrapeFlow.showToast(res.message, 'success');
+      loadSchedules();
+    } catch (err) {
+      ScrapeFlow.showToast(err.message, 'error');
+    }
+  }
+
+  function openEditModal(taskId, freq, mins) {
+    document.getElementById('editSchedTaskId').value = taskId;
+    document.getElementById('editSchedFreq').value = freq;
+    document.getElementById('editCustomMins').value = mins;
+    document.getElementById('editCustomWrap').classList.toggle('d-none', freq !== 'custom');
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('editScheduleModal')).show();
+  }
+
+  function deleteSchedule(taskId, name) {
+    ScrapeFlow.showConfirmModal({
+      title: 'Delete Schedule',
+      message: `Remove automated schedule for "${name}"?`,
+      confirmLabel: 'Delete Schedule',
+      onConfirm: async () => {
+        try {
+          await ScrapeFlow.apiFetch(`/api/schedules/${taskId}`, { method: 'DELETE' });
+          ScrapeFlow.showToast('Schedule removed.', 'success');
+          loadSchedules();
+        } catch (err) {
+          ScrapeFlow.showToast(err.message, 'error');
+        }
+      },
+    });
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    document.getElementById('newSchedFreq').addEventListener('change', e => {
+      document.getElementById('newCustomMinsWrap').classList.toggle('d-none', e.target.value !== 'custom');
+    });
+    document.getElementById('editSchedFreq').addEventListener('change', e => {
+      document.getElementById('editCustomWrap').classList.toggle('d-none', e.target.value !== 'custom');
+    });
+
+    document.getElementById('startNewScheduleBtn').addEventListener('click', async () => {
+      const taskId = document.getElementById('unscheduledTaskSelect').value;
+      if (!taskId) return;
+      try {
+        await ScrapeFlow.apiFetch(`/api/schedules/${taskId}/start`, {
+          method: 'POST',
+          body: JSON.stringify({
+            frequency: document.getElementById('newSchedFreq').value,
+            interval_minutes: parseInt(document.getElementById('newCustomMins').value || '10', 10),
+          }),
+        });
+        ScrapeFlow.showToast('Schedule started.', 'success');
+        loadSchedules();
+      } catch (err) {
+        ScrapeFlow.showToast(err.message, 'error');
+      }
+    });
+
+    document.getElementById('saveEditSchedBtn').addEventListener('click', async () => {
+      const taskId = document.getElementById('editSchedTaskId').value;
+      try {
+        await ScrapeFlow.apiFetch(`/api/schedules/${taskId}`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            frequency: document.getElementById('editSchedFreq').value,
+            interval_minutes: parseInt(document.getElementById('editCustomMins').value || '30', 10),
+          }),
+        });
+        bootstrap.Modal.getInstance(document.getElementById('editScheduleModal')).hide();
+        ScrapeFlow.showToast('Schedule updated.', 'success');
+        loadSchedules();
+      } catch (err) {
+        ScrapeFlow.showToast(err.message, 'error');
+      }
+    });
+
+    loadSchedules();
+    setInterval(loadSchedules, 10000);
+  });
+</script>
+{% endblock %}

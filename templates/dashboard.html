@@ -1,0 +1,269 @@
+{% extends "base.html" %}
+{% block title %}Dashboard{% endblock %}
+{% block page_heading %}Dashboard Overview{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+  <div>
+    <h2 class="h4 fw-bold mb-1">Scraping Operations Overview</h2>
+    <p class="text-muted small mb-0">Live metrics from SQLite database, updated every 5 seconds. All timestamps in IST.</p>
+  </div>
+  <div class="d-flex gap-2">
+    <a href="/demo/" target="_blank" class="btn btn-outline-secondary btn-sm d-inline-flex align-items-center gap-1">
+      <i data-lucide="external-link" style="width:15px;height:15px;"></i> Demo Sites
+    </a>
+    <a href="/create" class="btn btn-primary btn-sm d-inline-flex align-items-center gap-1">
+      <i data-lucide="plus" style="width:15px;height:15px;"></i> New Scraping Task
+    </a>
+  </div>
+</div>
+
+<!-- KPI Summary Cards -->
+<div class="row g-3 mb-4">
+  <div class="col-6 col-md-4 col-xl">
+    <div class="sf-card sf-stat-card h-100">
+      <div>
+        <div class="sf-stat-label">Total Tasks</div>
+        <div class="sf-stat-value" id="statTotalTasks">-</div>
+      </div>
+      <div class="sf-stat-icon"><i data-lucide="layers"></i></div>
+    </div>
+  </div>
+  <div class="col-6 col-md-4 col-xl">
+    <div class="sf-card sf-stat-card h-100">
+      <div>
+        <div class="sf-stat-label">Active Schedules</div>
+        <div class="sf-stat-value" id="statActiveSchedules">-</div>
+      </div>
+      <div class="sf-stat-icon"><i data-lucide="clock"></i></div>
+    </div>
+  </div>
+  <div class="col-6 col-md-4 col-xl">
+    <div class="sf-card sf-stat-card h-100">
+      <div>
+        <div class="sf-stat-label">Completed Tasks</div>
+        <div class="sf-stat-value text-success" id="statCompletedTasks">-</div>
+      </div>
+      <div class="sf-stat-icon"><i data-lucide="check-circle-2"></i></div>
+    </div>
+  </div>
+  <div class="col-6 col-md-6 col-xl">
+    <div class="sf-card sf-stat-card h-100">
+      <div>
+        <div class="sf-stat-label">Failed Tasks</div>
+        <div class="sf-stat-value text-danger" id="statFailedTasks">-</div>
+      </div>
+      <div class="sf-stat-icon"><i data-lucide="alert-triangle"></i></div>
+    </div>
+  </div>
+  <div class="col-12 col-md-6 col-xl">
+    <div class="sf-card sf-stat-card h-100">
+      <div>
+        <div class="sf-stat-label">Total Records</div>
+        <div class="sf-stat-value" id="statTotalRecords">-</div>
+      </div>
+      <div class="sf-stat-icon"><i data-lucide="database"></i></div>
+    </div>
+  </div>
+</div>
+
+<!-- Charts Row -->
+<div class="row g-3 mb-4">
+  <div class="col-lg-8">
+    <div class="sf-card p-3 h-100">
+      <div class="d-flex justify-content-between align-items-center mb-3">
+        <h6 class="fw-semibold mb-0">Data Collection Trend (Last 7 Days)</h6>
+        <span class="small text-muted">Records extracted per day</span>
+      </div>
+      <div style="height: 270px; position: relative;">
+        <canvas id="trendChart"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-4">
+    <div class="sf-card p-3 h-100">
+      <div class="d-flex justify-content-between align-items-center mb-3">
+        <h6 class="fw-semibold mb-0">Execution Success vs Failure</h6>
+        <span class="small text-muted" id="runTotalsLabel">0 runs</span>
+      </div>
+      <div style="height: 270px; position: relative;">
+        <canvas id="statusDoughnutChart"></canvas>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Recent Scraping Activity -->
+<div class="sf-card">
+  <div class="p-3 border-bottom d-flex justify-content-between align-items-center">
+    <h6 class="fw-semibold mb-0">Recent Scraping Activity</h6>
+    <a href="/logs" class="small text-decoration-none fw-medium">View all logs</a>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-hover sf-table mb-0">
+      <thead>
+        <tr>
+          <th>Task Name</th>
+          <th>Trigger</th>
+          <th>Started (IST)</th>
+          <th>Duration</th>
+          <th>Records</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody id="recentActivityBody">
+        <tr>
+          <td colspan="6" class="text-center py-4 text-muted">Loading recent activity...</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<script>
+  let trendChart = null;
+  let doughnutChart = null;
+
+  function getChartColors() {
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    return {
+      text: isDark ? '#94A3B8' : '#64748B',
+      grid: isDark ? 'rgba(148, 163, 184, 0.14)' : 'rgba(15, 23, 42, 0.07)',
+      line: isDark ? '#3B82F6' : '#1E3A8A',
+      fill: isDark ? 'rgba(59, 130, 246, 0.16)' : 'rgba(30, 58, 138, 0.10)',
+    };
+  }
+
+  function renderCharts(charts) {
+    const colors = getChartColors();
+    const trendCtx = document.getElementById('trendChart');
+    const doughnutCtx = document.getElementById('statusDoughnutChart');
+
+    if (trendChart) {
+      trendChart.data.labels = charts.trend_labels;
+      trendChart.data.datasets[0].data = charts.trend_values;
+      trendChart.options.scales.x.ticks.color = colors.text;
+      trendChart.options.scales.y.ticks.color = colors.text;
+      trendChart.options.scales.y.grid.color = colors.grid;
+      trendChart.data.datasets[0].borderColor = colors.line;
+      trendChart.data.datasets[0].backgroundColor = colors.fill;
+      trendChart.update();
+    } else {
+      trendChart = new Chart(trendCtx, {
+        type: 'line',
+        data: {
+          labels: charts.trend_labels,
+          datasets: [{
+            label: 'Records Collected',
+            data: charts.trend_values,
+            borderColor: colors.line,
+            backgroundColor: colors.fill,
+            borderWidth: 2.5,
+            tension: 0.3,
+            fill: true,
+            pointRadius: 4,
+            pointHoverRadius: 6,
+          }],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: {
+            x: { grid: { display: false }, ticks: { color: colors.text } },
+            y: { beginAtZero: true, ticks: { precision: 0, color: colors.text }, grid: { color: colors.grid } },
+          },
+        },
+      });
+    }
+
+    const successCount = charts.success_failure.success || 0;
+    const failedCount = charts.success_failure.failed || 0;
+    document.getElementById('runTotalsLabel').textContent = `${successCount + failedCount} total runs`;
+
+    const hasRuns = (successCount + failedCount) > 0;
+    const doughnutData = hasRuns ? [successCount, failedCount] : [1, 0];
+    const doughnutLabels = hasRuns ? ['Success', 'Failed'] : ['No Executions Yet', 'Failed'];
+    const doughnutBg = hasRuns ? ['#16A34A', '#DC2626'] : ['#CBD5E1', '#DC2626'];
+
+    if (doughnutChart) {
+      doughnutChart.data.labels = doughnutLabels;
+      doughnutChart.data.datasets[0].data = doughnutData;
+      doughnutChart.data.datasets[0].backgroundColor = doughnutBg;
+      doughnutChart.options.plugins.legend.labels.color = colors.text;
+      doughnutChart.update();
+    } else {
+      doughnutChart = new Chart(doughnutCtx, {
+        type: 'doughnut',
+        data: {
+          labels: doughnutLabels,
+          datasets: [{
+            data: doughnutData,
+            backgroundColor: doughnutBg,
+            borderWidth: 0,
+          }],
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          cutout: '66%',
+          plugins: {
+            legend: { position: 'bottom', labels: { color: colors.text, padding: 16 } },
+          },
+        },
+      });
+    }
+  }
+
+  async function loadDashboard() {
+    try {
+      const data = await ScrapeFlow.apiFetch('/api/dashboard');
+      const m = data.metrics;
+      document.getElementById('statTotalTasks').textContent = m.total_tasks;
+      document.getElementById('statActiveSchedules').textContent = m.active_schedules;
+      document.getElementById('statCompletedTasks').textContent = m.completed_tasks;
+      document.getElementById('statFailedTasks').textContent = m.failed_tasks;
+      document.getElementById('statTotalRecords').textContent = m.total_records;
+
+      renderCharts(data.charts);
+
+      const tbody = document.getElementById('recentActivityBody');
+      if (!data.recent_activity.length) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="6" class="sf-empty-state">
+              No scraping executions recorded yet. Run one of the seeded demo tasks from <a href="/tasks">My Tasks</a>.
+            </td>
+          </tr>`;
+        return;
+      }
+
+      tbody.innerHTML = data.recent_activity.map(item => `
+        <tr>
+          <td class="fw-medium">${ScrapeFlow.escapeHtml(item.task_name)}</td>
+          <td><span class="badge text-bg-light border">${ScrapeFlow.escapeHtml(item.trigger_type)}</span></td>
+          <td class="small text-muted">${ScrapeFlow.escapeHtml(item.started_at_display)}</td>
+          <td>${item.duration_seconds}s</td>
+          <td>
+            <span class="fw-semibold">${item.records_extracted}</span>
+            ${item.changed_records_count ? `<span class="badge bg-warning-subtle text-warning ms-1">${item.changed_records_count} changed</span>` : ''}
+          </td>
+          <td>${ScrapeFlow.renderStatusBadge(item.status)}</td>
+        </tr>
+      `).join('');
+    } catch (err) {
+      ScrapeFlow.showToast(err.message, 'error');
+    }
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    loadDashboard();
+    setInterval(loadDashboard, 5000);
+    window.addEventListener('scrapeflow:theme-changed', loadDashboard);
+  });
+</script>
+{% endblock %}

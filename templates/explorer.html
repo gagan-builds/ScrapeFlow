@@ -1,0 +1,310 @@
+{% extends "base.html" %}
+{% block title %}Data Explorer{% endblock %}
+{% block page_heading %}Data Explorer &amp; Export{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+  <div>
+    <h2 class="h4 fw-bold mb-1">Collected Data Explorer</h2>
+    <p class="text-muted small mb-0">Inspect scraped records, price/value change alerts, filter by date or task, and export results.</p>
+  </div>
+  <div class="d-flex gap-2 flex-wrap">
+    <button type="button" class="btn btn-outline-primary btn-sm" onclick="exportFiltered('csv')">Export CSV</button>
+    <button type="button" class="btn btn-outline-primary btn-sm" onclick="exportFiltered('xlsx')">Export Excel</button>
+    <button type="button" class="btn btn-outline-primary btn-sm" onclick="exportFiltered('json')">Export JSON</button>
+    <button type="button" id="deleteSelectedBtn" class="btn btn-outline-danger btn-sm d-none" onclick="deleteSelected()">Delete Selected (<span id="selectedCount">0</span>)</button>
+  </div>
+</div>
+
+<!-- Filters -->
+<div class="sf-card p-3 mb-3">
+  <div class="row g-2 align-items-end">
+    <div class="col-md-3">
+      <label class="form-label small fw-medium mb-1">Search</label>
+      <input type="text" id="expSearch" class="form-control form-control-sm" placeholder="Keyword, product, price...">
+    </div>
+    <div class="col-md-3">
+      <label class="form-label small fw-medium mb-1">Task</label>
+      <select id="expTaskFilter" class="form-select form-select-sm">
+        <option value="">All Tasks</option>
+      </select>
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small fw-medium mb-1">Change Status</label>
+      <select id="expChangeFilter" class="form-select form-select-sm">
+        <option value="">All</option>
+        <option value="new">New Records</option>
+        <option value="updated">Updated / Price Change</option>
+        <option value="unchanged">Unchanged</option>
+      </select>
+    </div>
+    <div class="col-sm-6 col-md-2">
+      <label class="form-label small fw-medium mb-1">From Date</label>
+      <input type="date" id="expDateFrom" class="form-control form-control-sm">
+    </div>
+    <div class="col-sm-6 col-md-2">
+      <label class="form-label small fw-medium mb-1">To Date</label>
+      <input type="date" id="expDateTo" class="form-control form-control-sm">
+    </div>
+  </div>
+</div>
+
+<!-- Results Table -->
+<div class="sf-card">
+  <div class="table-responsive">
+    <table class="table table-hover sf-table mb-0" id="explorerTable">
+      <thead id="explorerHead"></thead>
+      <tbody id="explorerBody">
+        <tr><td colspan="6" class="text-center py-4 text-muted">Loading collected records...</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="p-3 border-top d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <span class="small text-muted" id="expPaginationInfo">Showing 0 records</span>
+    <nav>
+      <ul class="pagination pagination-sm mb-0" id="expPagination"></ul>
+    </nav>
+  </div>
+</div>
+
+<!-- Record Detail Modal -->
+<div class="modal fade" id="recordDetailModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title fw-semibold">Record Details</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body" id="recordDetailBody"></div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+  let expState = { page: 1, per_page: 15, sort_by: 'scraped_at', sort_dir: 'desc' };
+  let selectedIds = new Set();
+  let tasksLoaded = false;
+
+  function buildFilterParams(includePagination = true) {
+    const params = new URLSearchParams();
+    const taskVal = document.getElementById('expTaskFilter').value;
+    const searchVal = document.getElementById('expSearch').value.trim();
+    const changeVal = document.getElementById('expChangeFilter').value;
+    const dateFrom = document.getElementById('expDateFrom').value;
+    const dateTo = document.getElementById('expDateTo').value;
+
+    if (taskVal) params.set('task_id', taskVal);
+    if (searchVal) params.set('search', searchVal);
+    if (changeVal) params.set('change_status', changeVal);
+    if (dateFrom) params.set('date_from', dateFrom);
+    if (dateTo) params.set('date_to', dateTo);
+
+    if (includePagination) {
+      params.set('page', expState.page);
+      params.set('per_page', expState.per_page);
+      params.set('sort_by', expState.sort_by);
+      params.set('sort_dir', expState.sort_dir);
+    }
+    return params;
+  }
+
+  function changeExpSort(col) {
+    if (expState.sort_by === col) {
+      expState.sort_dir = expState.sort_dir === 'asc' ? 'desc' : 'asc';
+    } else {
+      expState.sort_by = col;
+      expState.sort_dir = 'asc';
+    }
+    loadResults();
+  }
+
+  function updateSelectionUI() {
+    const btn = document.getElementById('deleteSelectedBtn');
+    const countSpan = document.getElementById('selectedCount');
+    countSpan.textContent = selectedIds.size;
+    btn.classList.toggle('d-none', selectedIds.size === 0);
+  }
+
+  function toggleRowSelection(id, checked) {
+    if (checked) selectedIds.add(id);
+    else selectedIds.delete(id);
+    updateSelectionUI();
+  }
+
+  function toggleSelectAll(checked) {
+    document.querySelectorAll('.exp-row-check').forEach(cb => {
+      cb.checked = checked;
+      const id = parseInt(cb.value, 10);
+      if (checked) selectedIds.add(id);
+      else selectedIds.delete(id);
+    });
+    updateSelectionUI();
+  }
+
+  function deleteSelected() {
+    const ids = Array.from(selectedIds);
+    if (!ids.length) return;
+    ScrapeFlow.showConfirmModal({
+      title: 'Delete Selected Records',
+      message: `Permanently delete ${ids.length} selected record(s) from the database?`,
+      confirmLabel: 'Delete Records',
+      onConfirm: async () => {
+        try {
+          const res = await ScrapeFlow.apiFetch('/api/results/delete', {
+            method: 'POST',
+            body: JSON.stringify({ ids }),
+          });
+          selectedIds.clear();
+          updateSelectionUI();
+          ScrapeFlow.showToast(res.message, 'success');
+          loadResults();
+        } catch (err) {
+          ScrapeFlow.showToast(err.message, 'error');
+        }
+      },
+    });
+  }
+
+  function exportFiltered(format) {
+    const params = buildFilterParams(false);
+    params.set('format', format);
+    window.location.href = `/api/results/export?${params.toString()}`;
+    ScrapeFlow.showToast(`Preparing ${format.toUpperCase()} export...`, 'info');
+  }
+
+  async function viewRecord(id) {
+    try {
+      const rec = await ScrapeFlow.apiFetch(`/api/results/${id}`);
+      const fieldsHtml = Object.entries(rec.data || {}).map(([k, v]) => {
+        const valStr = String(v || '');
+        const isImg = /image|cover|img/i.test(k) && (valStr.startsWith('http') || valStr.startsWith('/'));
+        return `
+          <tr>
+            <th class="w-25 text-muted small">${ScrapeFlow.escapeHtml(k)}</th>
+            <td>
+              ${ScrapeFlow.escapeHtml(valStr) || '<span class="text-muted">-</span>'}
+              ${isImg ? `<div class="mt-2"><img src="${ScrapeFlow.escapeHtml(valStr)}" alt="Preview" style="max-height:110px;border-radius:6px;border:1px solid #E2E8F0;"></div>` : ''}
+            </td>
+          </tr>
+        `;
+      }).join('');
+
+      document.getElementById('recordDetailBody').innerHTML = `
+        <div class="d-flex justify-content-between align-items-center mb-3">
+          <div>
+            <div class="fw-semibold">${ScrapeFlow.escapeHtml(rec.task_name)}</div>
+            <div class="small text-muted">${ScrapeFlow.escapeHtml(rec.scraped_at_display)}</div>
+          </div>
+          ${ScrapeFlow.renderStatusBadge(rec.change_status)}
+        </div>
+        ${rec.change_summary ? `<div class="alert alert-warning py-2 px-3 small mb-3"><strong>Change Detected:</strong> ${ScrapeFlow.escapeHtml(rec.change_summary)}</div>` : ''}
+        <table class="table table-bordered table-sm mb-0">
+          <tbody>${fieldsHtml}</tbody>
+        </table>
+      `;
+      bootstrap.Modal.getOrCreateInstance(document.getElementById('recordDetailModal')).show();
+    } catch (err) {
+      ScrapeFlow.showToast(err.message, 'error');
+    }
+  }
+
+  function renderExpPagination(total, page, pages) {
+    document.getElementById('expPaginationInfo').textContent = `Total ${total} record(s) • Page ${page} of ${pages}`;
+    const ul = document.getElementById('expPagination');
+    let html = `<li class="page-item ${page <= 1 ? 'disabled' : ''}"><a class="page-link" href="#" onclick="goExpPage(${page - 1});return false;">Prev</a></li>`;
+    const startP = Math.max(1, page - 2);
+    const endP = Math.min(pages, page + 2);
+    for (let p = startP; p <= endP; p++) {
+      html += `<li class="page-item ${p === page ? 'active' : ''}"><a class="page-link" href="#" onclick="goExpPage(${p});return false;">${p}</a></li>`;
+    }
+    html += `<li class="page-item ${page >= pages ? 'disabled' : ''}"><a class="page-link" href="#" onclick="goExpPage(${page + 1});return false;">Next</a></li>`;
+    ul.innerHTML = html;
+  }
+
+  function goExpPage(p) {
+    if (p < 1) return;
+    expState.page = p;
+    loadResults();
+  }
+
+  async function loadResults() {
+    try {
+      const params = buildFilterParams(true);
+      const data = await ScrapeFlow.apiFetch(`/api/results?${params.toString()}`);
+
+      if (!tasksLoaded) {
+        const select = document.getElementById('expTaskFilter');
+        const urlTaskId = new URLSearchParams(window.location.search).get('task_id') || '';
+        select.innerHTML = '<option value="">All Tasks</option>' +
+          data.tasks.map(t => `<option value="${t.id}" ${String(t.id) === urlTaskId ? 'selected' : ''}>${ScrapeFlow.escapeHtml(t.name)}</option>`).join('');
+        tasksLoaded = true;
+        if (urlTaskId && !params.get('task_id')) {
+          return loadResults();
+        }
+      }
+
+      const displayCols = (data.columns || []).slice(0, 4);
+      const thead = document.getElementById('explorerHead');
+      const tbody = document.getElementById('explorerBody');
+
+      thead.innerHTML = `
+        <tr>
+          <th style="width:36px;"><input type="checkbox" class="form-check-input" onchange="toggleSelectAll(this.checked)"></th>
+          <th class="sf-sortable" onclick="changeExpSort('id')">ID</th>
+          <th class="sf-sortable" onclick="changeExpSort('task_id')">Task</th>
+          ${displayCols.map(c => `<th>${ScrapeFlow.escapeHtml(c)}</th>`).join('')}
+          <th class="sf-sortable" onclick="changeExpSort('change_status')">Change</th>
+          <th class="sf-sortable" onclick="changeExpSort('scraped_at')">Scraped At (IST)</th>
+          <th class="text-end">View</th>
+        </tr>
+      `;
+
+      if (!data.items.length) {
+        tbody.innerHTML = `<tr><td colspan="${6 + displayCols.length}" class="sf-empty-state">No scraped records found. Run a scraping task from <a href="/tasks">My Tasks</a> to populate data.</td></tr>`;
+        renderExpPagination(0, 1, 1);
+        return;
+      }
+
+      tbody.innerHTML = data.items.map(r => {
+        const rowClass = r.change_status === 'new' ? 'sf-row-new' : (r.change_status === 'updated' ? 'sf-row-updated' : '');
+        const checked = selectedIds.has(r.id) ? 'checked' : '';
+        return `
+          <tr class="${rowClass}">
+            <td><input type="checkbox" class="form-check-input exp-row-check" value="${r.id}" ${checked} onchange="toggleRowSelection(${r.id}, this.checked)"></td>
+            <td class="sf-mono text-muted">#${r.id}</td>
+            <td class="small fw-medium">${ScrapeFlow.escapeHtml(r.task_name)}</td>
+            ${displayCols.map(c => {
+              const val = (r.data && r.data[c]) ? String(r.data[c]) : '-';
+              return `<td class="small"><span class="sf-url-truncate" title="${ScrapeFlow.escapeHtml(val)}">${ScrapeFlow.escapeHtml(val)}</span></td>`;
+            }).join('')}
+            <td>
+              ${ScrapeFlow.renderStatusBadge(r.change_status)}
+              ${r.change_status === 'updated' && r.change_summary ? `<div class="small text-warning fw-medium mt-1">${ScrapeFlow.escapeHtml(r.change_summary)}</div>` : ''}
+            </td>
+            <td class="small text-muted">${ScrapeFlow.escapeHtml(r.scraped_at_display)}</td>
+            <td class="text-end">
+              <button type="button" class="btn btn-sm btn-outline-primary" onclick="viewRecord(${r.id})">Inspect</button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+
+      renderExpPagination(data.total, data.page, data.pages);
+    } catch (err) {
+      ScrapeFlow.showToast(err.message, 'error');
+    }
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    ['expSearch', 'expTaskFilter', 'expChangeFilter', 'expDateFrom', 'expDateTo'].forEach(id => {
+      document.getElementById(id).addEventListener('input', () => { expState.page = 1; loadResults(); });
+    });
+    loadResults();
+  });
+</script>
+{% endblock %}

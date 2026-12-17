@@ -1,0 +1,218 @@
+{% extends "base.html" %}
+{% block title %}My Tasks{% endblock %}
+{% block page_heading %}Task Management{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+  <div>
+    <h2 class="h4 fw-bold mb-1">My Scraping Tasks</h2>
+    <p class="text-muted small mb-0">Search, filter, execute, edit, and monitor scraping jobs in real time.</p>
+  </div>
+  <a href="/create" class="btn btn-primary btn-sm d-inline-flex align-items-center gap-1">
+    <i data-lucide="plus" style="width:15px;height:15px;"></i> Create Scraper
+  </a>
+</div>
+
+<!-- Filters Bar -->
+<div class="sf-card p-3 mb-3">
+  <div class="row g-2 align-items-center">
+    <div class="col-md-5">
+      <input type="text" id="searchInput" class="form-control form-control-sm" placeholder="Search by task name or website URL...">
+    </div>
+    <div class="col-sm-4 col-md-3">
+      <select id="methodFilter" class="form-select form-select-sm">
+        <option value="">All Methods</option>
+        <option value="static">Static</option>
+        <option value="dynamic">Dynamic</option>
+      </select>
+    </div>
+    <div class="col-sm-4 col-md-2">
+      <select id="statusFilter" class="form-select form-select-sm">
+        <option value="">All Statuses</option>
+        <option value="idle">Idle</option>
+        <option value="running">Running</option>
+        <option value="completed">Completed</option>
+        <option value="failed">Failed</option>
+        <option value="paused">Paused</option>
+      </select>
+    </div>
+    <div class="col-sm-4 col-md-2 text-end">
+      <button type="button" id="resetFiltersBtn" class="btn btn-outline-secondary btn-sm w-100">Reset</button>
+    </div>
+  </div>
+</div>
+
+<!-- Tasks Table -->
+<div class="sf-card">
+  <div class="table-responsive">
+    <table class="table table-hover sf-table mb-0">
+      <thead>
+        <tr>
+          <th class="sf-sortable" onclick="changeSort('id')">ID</th>
+          <th class="sf-sortable" onclick="changeSort('name')">Task Name</th>
+          <th>Website URL</th>
+          <th class="sf-sortable" onclick="changeSort('method')">Method</th>
+          <th>Frequency</th>
+          <th>Last Execution (IST)</th>
+          <th>Next Execution (IST)</th>
+          <th class="sf-sortable" onclick="changeSort('status')">Status</th>
+          <th class="text-end">Actions</th>
+        </tr>
+      </thead>
+      <tbody id="tasksTableBody">
+        <tr><td colspan="9" class="text-center py-4 text-muted">Loading tasks...</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- Pagination Footer -->
+  <div class="p-3 border-top d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <span class="small text-muted" id="tasksPaginationInfo">Showing 0 tasks</span>
+    <nav>
+      <ul class="pagination pagination-sm mb-0" id="tasksPagination"></ul>
+    </nav>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+  let state = { page: 1, per_page: 10, sort_by: 'id', sort_dir: 'desc' };
+  let pollTimer = null;
+
+  function changeSort(col) {
+    if (state.sort_by === col) {
+      state.sort_dir = state.sort_dir === 'asc' ? 'desc' : 'asc';
+    } else {
+      state.sort_by = col;
+      state.sort_dir = 'asc';
+    }
+    loadTasks();
+  }
+
+  async function runTask(id) {
+    try {
+      const res = await ScrapeFlow.apiFetch(`/api/tasks/${id}/run`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      ScrapeFlow.showToast(res.message || 'Task execution started.', 'info');
+      loadTasks();
+    } catch (err) {
+      ScrapeFlow.showToast(err.message, 'error');
+    }
+  }
+
+  function confirmDeleteTask(id, name) {
+    ScrapeFlow.showConfirmModal({
+      title: 'Delete Scraping Task',
+      message: `Delete "${name}" along with all its schedules, logs, and collected records?`,
+      confirmLabel: 'Delete Task',
+      onConfirm: async () => {
+        try {
+          await ScrapeFlow.apiFetch(`/api/tasks/${id}`, { method: 'DELETE' });
+          ScrapeFlow.showToast('Task deleted.', 'success');
+          loadTasks();
+        } catch (err) {
+          ScrapeFlow.showToast(err.message, 'error');
+        }
+      },
+    });
+  }
+
+  function renderPagination(total, page, pages) {
+    document.getElementById('tasksPaginationInfo').textContent = `Total ${total} task(s) • Page ${page} of ${pages}`;
+    const ul = document.getElementById('tasksPagination');
+    let html = '';
+    html += `<li class="page-item ${page <= 1 ? 'disabled' : ''}"><a class="page-link" href="#" onclick="goPage(${page - 1});return false;">Prev</a></li>`;
+    for (let p = 1; p <= pages; p++) {
+      html += `<li class="page-item ${p === page ? 'active' : ''}"><a class="page-link" href="#" onclick="goPage(${p});return false;">${p}</a></li>`;
+    }
+    html += `<li class="page-item ${page >= pages ? 'disabled' : ''}"><a class="page-link" href="#" onclick="goPage(${page + 1});return false;">Next</a></li>`;
+    ul.innerHTML = html;
+  }
+
+  function goPage(p) {
+    if (p < 1) return;
+    state.page = p;
+    loadTasks();
+  }
+
+  async function loadTasks() {
+    const params = new URLSearchParams({
+      page: state.page,
+      per_page: state.per_page,
+      sort_by: state.sort_by,
+      sort_dir: state.sort_dir,
+      search: document.getElementById('searchInput').value.trim(),
+      method: document.getElementById('methodFilter').value,
+      status: document.getElementById('statusFilter').value,
+    });
+
+    try {
+      const data = await ScrapeFlow.apiFetch(`/api/tasks?${params.toString()}`);
+      const tbody = document.getElementById('tasksTableBody');
+
+      if (!data.items.length) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="9" class="sf-empty-state">
+              No scraping tasks matched your filters. <a href="/create">Create a new scraper</a>.
+            </td>
+          </tr>`;
+        renderPagination(0, 1, 1);
+        return;
+      }
+
+      let hasRunning = false;
+      tbody.innerHTML = data.items.map(t => {
+        if (t.status === 'running') hasRunning = true;
+        const freqLabel = t.schedule ? t.schedule.frequency_label : 'Manual Only';
+        return `
+          <tr>
+            <td class="sf-mono text-muted">#${t.id}</td>
+            <td>
+              <div class="fw-semibold">${ScrapeFlow.escapeHtml(t.name)}</div>
+              <div class="small text-muted">${t.record_count} record(s) collected</div>
+            </td>
+            <td><a href="${ScrapeFlow.escapeHtml(t.url)}" target="_blank" rel="noopener" class="sf-url-truncate small text-decoration-none">${ScrapeFlow.escapeHtml(t.url)}</a></td>
+            <td><span class="badge ${t.method === 'dynamic' ? 'bg-primary-subtle text-primary' : 'bg-secondary-subtle text-secondary'}">${ScrapeFlow.escapeHtml(t.method)}</span></td>
+            <td class="small">${ScrapeFlow.escapeHtml(freqLabel)}</td>
+            <td class="small text-muted">${ScrapeFlow.escapeHtml(t.last_execution)}</td>
+            <td class="small text-muted">${ScrapeFlow.escapeHtml(t.next_execution)}</td>
+            <td>${ScrapeFlow.renderStatusBadge(t.status)}</td>
+            <td class="text-end text-nowrap">
+              <button type="button" class="btn btn-sm btn-success" onclick="runTask(${t.id})" ${t.status === 'running' ? 'disabled' : ''}>Run</button>
+              <a href="/create?edit=${t.id}" class="btn btn-sm btn-outline-primary">Edit</a>
+              <a href="/explorer?task_id=${t.id}" class="btn btn-sm btn-outline-secondary">Data</a>
+              <button type="button" class="btn btn-sm btn-outline-danger" onclick="confirmDeleteTask(${t.id}, '${ScrapeFlow.escapeHtml(t.name).replace(/'/g, "\\'")}')">Delete</button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+
+      renderPagination(data.total, data.page, data.pages);
+
+      // Poll faster while any task is running
+      clearTimeout(pollTimer);
+      pollTimer = setTimeout(loadTasks, hasRunning ? 2500 : 10000);
+    } catch (err) {
+      ScrapeFlow.showToast(err.message, 'error');
+    }
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    ['searchInput', 'methodFilter', 'statusFilter'].forEach(id => {
+      document.getElementById(id).addEventListener('input', () => { state.page = 1; loadTasks(); });
+    });
+    document.getElementById('resetFiltersBtn').addEventListener('click', () => {
+      document.getElementById('searchInput').value = '';
+      document.getElementById('methodFilter').value = '';
+      document.getElementById('statusFilter').value = '';
+      state.page = 1;
+      loadTasks();
+    });
+    loadTasks();
+  });
+</script>
+{% endblock %}

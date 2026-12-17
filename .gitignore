@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+.pytest_cache/
+*.py[cod]
+*$py.class
+*.so
+venv/
+.venv/
+env/
+
+# Environment & Database
+.env
+*.db
+*.sqlite
+*.sqlite3
+instance/
+
+# Celery
+celerybeat-schedule*
+*.pid
+
+# Exports & Logs
+exports/
+logs/
+*.log
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
