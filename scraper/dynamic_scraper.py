@@ -3,12 +3,15 @@ Dynamic Web Scraper using Selenium WebDriver (Headless Chrome) + BeautifulSoup4.
 Best suited for JavaScript-rendered Single Page Applications and dynamic DOM pages.
 """
 
+import os
+import shutil
 import time
 
 from bs4 import BeautifulSoup
 from selenium import webdriver
 from selenium.common.exceptions import TimeoutException, WebDriverException
 from selenium.webdriver.chrome.options import Options
+from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
@@ -54,7 +57,7 @@ class DynamicScraper:
         self.app_port = Config.APP_PORT if app_port is None else int(app_port)
 
     def _build_driver(self) -> webdriver.Chrome:
-        """Create a configured Chrome WebDriver instance."""
+        """Create a configured Chrome/Chromium WebDriver instance."""
         options = Options()
         if self.headless:
             options.add_argument("--headless=new")
@@ -65,7 +68,23 @@ class DynamicScraper:
         options.add_argument(f"--user-agent={Config.SCRAPER_USER_AGENT}")
         options.add_experimental_option("excludeSwitches", ["enable-logging"])
 
-        driver = webdriver.Chrome(options=options)
+        chrome_bin = (
+            os.environ.get("CHROME_BIN")
+            or shutil.which("chromium")
+            or shutil.which("chromium-browser")
+            or shutil.which("google-chrome")
+        )
+        if chrome_bin:
+            options.binary_location = chrome_bin
+
+        driver_bin = os.environ.get("CHROMEDRIVER_PATH") or shutil.which("chromedriver")
+        if driver_bin:
+            driver = webdriver.Chrome(
+                service=Service(executable_path=driver_bin),
+                options=options,
+            )
+        else:
+            driver = webdriver.Chrome(options=options)
         driver.set_page_load_timeout(self.timeout)
         return driver
 

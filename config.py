@@ -45,9 +45,12 @@ class Config:
     ALLOW_LOCAL_DEMO = _str_to_bool(os.environ.get("ALLOW_LOCAL_DEMO"), True)
     HEADLESS_CHROME = _str_to_bool(os.environ.get("HEADLESS_CHROME"), True)
 
-    # Local demo server settings
-    APP_HOST = os.environ.get("APP_HOST", "127.0.0.1")
-    APP_PORT = int(os.environ.get("APP_PORT", 5000))
+    # Local / Railway server settings
+    APP_HOST = os.environ.get(
+        "APP_HOST",
+        "0.0.0.0" if os.environ.get("PORT") else "127.0.0.1",
+    )
+    APP_PORT = int(os.environ.get("PORT") or os.environ.get("APP_PORT", 5000))
 
     # User-Agent used for polite scraping
     SCRAPER_USER_AGENT = (
